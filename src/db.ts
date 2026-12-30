@@ -39,5 +39,21 @@ export function initializeSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS devices_category_status_idx ON devices(category, disabled);
+    CREATE TABLE IF NOT EXISTS loans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL REFERENCES devices(id),
+      employee_id INTEGER NOT NULL REFERENCES users(id),
+      purpose TEXT NOT NULL,
+      due_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending','borrowed','rejected','cancelled','returned')),
+      rejection_reason TEXT,
+      handler_id INTEGER REFERENCES users(id),
+      requested_at TEXT NOT NULL,
+      handled_at TEXT,
+      returned_at TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS loans_active_device_idx ON loans(device_id) WHERE status IN ('pending','borrowed');
+    CREATE INDEX IF NOT EXISTS loans_employee_idx ON loans(employee_id, requested_at DESC);
+    CREATE INDEX IF NOT EXISTS loans_status_idx ON loans(status, requested_at DESC);
   `);
 }

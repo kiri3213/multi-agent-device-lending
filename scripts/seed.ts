@@ -38,6 +38,8 @@ if (!existsSync(dataPath)) {
   seedDevices(records);
 }
 
+seedLoans();
+
 database.close();
 console.log('假账号和设备初始化完成。');
 
@@ -72,6 +74,65 @@ function seedDevices(records: SeedDevice[]) {
       const device = validated.value;
       insert.run(device.code, device.name, device.category, device.location, device.note, record.disabled === true ? 1 : 0);
     }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function seedLoans() {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const total = (database.prepare('SELECT count(*) AS count FROM loans').get() as { count: number }).count;
+    if (total !== 0) {
+      database.exec('ROLLBACK');
+      return;
+    }
+    const employee = database.prepare("SELECT id FROM users WHERE role='employee' ORDER BY id LIMIT 1")
+      .get() as { id: number } | undefined;
+    const admin = database.prepare("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1")
+      .get() as { id: number } | undefined;
+    if (!employee || !admin) {
+      database.exec('ROLLBACK');
+      return;
+    }
+    const devices = database.prepare('SELECT id FROM devices WHERE disabled=0 ORDER BY id LIMIT 4')
+      .all() as Array<{ id: number }>;
+    if (devices.length < 4) {
+      database.exec('ROLLBACK');
+      return;
+    }
+    const now = new Date();
+    const localDate = (dayOffset: number) => {
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, 12);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const pastTimestamp = (dayOffset: number, hour: number) => {
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, hour);
+      return date.toISOString();
+    };
+    const insert = database.prepare(`
+      INSERT INTO loans(
+        device_id, employee_id, purpose, due_date, status, rejection_reason,
+        handler_id, requested_at, handled_at, returned_at
+      ) VALUES(?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
+    `);
+    const pendingRequestedAt = pastTimestamp(-1, 9);
+    const borrowedRequestedAt = pastTimestamp(-2, 9);
+    const borrowedHandledAt = pastTimestamp(-1, 9);
+    const overdueRequestedAt = pastTimestamp(-5, 9);
+    const overdueHandledAt = pastTimestamp(-4, 9);
+    const returnedRequestedAt = pastTimestamp(-7, 9);
+    const returnedHandledAt = pastTimestamp(-6, 9);
+    const returnedAt = pastTimestamp(-1, 16);
+    insert.run(devices[0].id, employee.id, '市场部季度活动拍摄', localDate(7), 'pending', null, pendingRequestedAt, null, null);
+    insert.run(devices[1].id, employee.id, '新员工入职培训演示', localDate(5), 'borrowed', admin.id, borrowedRequestedAt, borrowedHandledAt, null);
+    insert.run(devices[2].id, employee.id, '办公区设备盘点支持', localDate(-2), 'borrowed', admin.id, overdueRequestedAt, overdueHandledAt, null);
+    insert.run(
+      devices[3].id, employee.id, '部门会议音频测试', localDate(-2), 'returned', admin.id,
+      returnedRequestedAt, returnedHandledAt, returnedAt
+    );
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');

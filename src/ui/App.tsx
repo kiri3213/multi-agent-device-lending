@@ -1,16 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, request } from './api.js';
 import { ConnectionFailure, LoginPage } from './LoginPage.js';
 import { DeviceManager } from './DeviceManager.js';
 import { UserList } from './UserList.js';
+import { LoanManager } from './LoanManager.js';
+import { LoanDashboard } from './LoanDashboard.js';
 
 type User = { id: number; username: string; name: string; role: 'employee' | 'admin' };
-type Page = 'home' | 'devices' | 'users';
+type Page = 'home' | 'devices' | 'users' | 'myloans' | 'adminloans';
 
 function initialPage(): Page {
   if (location.pathname === '/admin/users') return 'users';
   if (location.pathname === '/devices') return 'devices';
+  if (location.pathname === '/my-loans') return 'myloans';
+  if (location.pathname === '/admin/loans') return 'adminloans';
   return 'home';
+}
+
+function initialAdminLoanStatus() {
+  const status = new URLSearchParams(location.search).get('status') || '';
+  return ['all', 'pending', 'borrowed', 'rejected', 'cancelled', 'returned', 'overdue'].includes(status)
+    ? status
+    : 'pending';
 }
 
 export function App() {
@@ -20,9 +31,14 @@ export function App() {
   const [loginError, setLoginError] = useState('');
   const [pageError, setPageError] = useState('');
   const [page, setPage] = useState<Page>(initialPage);
+  const [adminLoanStatus, setAdminLoanStatus] = useState(initialAdminLoanStatus);
+  const [loanResetKey, setLoanResetKey] = useState(0);
+  const sessionEpoch = useRef(0);
 
   function clearAccountState() {
+    sessionEpoch.current++;
     setUser(null);
+    setLoading(false);
     setPage('home');
     setPageError('');
     setSessionError('');
@@ -30,17 +46,20 @@ export function App() {
   }
 
   async function loadSession() {
+    const epoch = ++sessionEpoch.current;
     setLoading(true);
     setSessionError('');
     try {
       const result = await request<{ user: User }>('/api/auth/me');
+      if (epoch !== sessionEpoch.current) return;
       setUser(result.user);
     } catch (failure) {
       const apiError = failure as ApiError;
+      if (epoch !== sessionEpoch.current) return;
       if (apiError.status === 401) clearAccountState();
       else setSessionError(apiError.message);
     } finally {
-      setLoading(false);
+      if (epoch === sessionEpoch.current) setLoading(false);
     }
   }
 
@@ -49,7 +68,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || page !== 'users' || user.role === 'admin') return;
+    if (!user) return;
+    const forbiddenPage = (page === 'users' || page === 'adminloans') && user.role !== 'admin'
+      || page === 'myloans' && user.role !== 'employee';
+    if (!forbiddenPage) return;
     setPage('home');
     history.replaceState(null, '', '/');
   }, [user, page]);
@@ -59,11 +81,13 @@ export function App() {
   }, [page]);
 
   async function login(username: string, password: string) {
+    const epoch = ++sessionEpoch.current;
     setLoginError('');
     const result = await request<{ user: User }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password })
     });
+    if (epoch !== sessionEpoch.current) return;
     setUser(result.user);
     setPageError('');
     setSessionError('');
@@ -72,16 +96,19 @@ export function App() {
   }
 
   async function logout() {
+    const epoch = ++sessionEpoch.current;
     setPageError('');
     try {
       await request('/api/auth/logout', { method: 'POST' });
+      if (epoch !== sessionEpoch.current) return;
     } catch (failure) {
+      if (epoch !== sessionEpoch.current) return;
       if ((failure as ApiError).status !== 401) {
         setPageError('退出失败，请重试');
         return;
       }
     }
-    clearAccountState();
+    if (epoch === sessionEpoch.current) clearAccountState();
   }
 
   function handleUnauthorized() {
@@ -136,6 +163,31 @@ export function App() {
               }}
             >用户列表</button>
           )}
+          {user.role === 'employee' && (
+            <button
+              className={page === 'myloans' ? 'nav-active' : ''}
+              aria-current={page === 'myloans' ? 'page' : undefined}
+              onClick={() => {
+                setPageError('');
+                setLoanResetKey(value => value + 1);
+                setPage('myloans');
+                history.replaceState(null, '', '/my-loans');
+              }}
+            >我的借用</button>
+          )}
+          {user.role === 'admin' && (
+            <button
+              className={page === 'adminloans' ? 'nav-active' : ''}
+              aria-current={page === 'adminloans' ? 'page' : undefined}
+              onClick={() => {
+                setPageError('');
+                setLoanResetKey(value => value + 1);
+                setAdminLoanStatus('pending');
+                setPage('adminloans');
+                history.replaceState(null, '', '/admin/loans?status=pending&page=1');
+              }}
+            >借用管理</button>
+          )}
         </nav>
         <article className="welcome-card" hidden={page !== 'home'}>
           <span className="welcome-icon">✦</span>
@@ -146,6 +198,16 @@ export function App() {
             <span>当前身份</span>
             <strong className="identity-badge">{user.role === 'admin' ? '管理员' : '员工'}</strong>
           </div>
+          <LoanDashboard
+            active={page === 'home'}
+            isAdmin={user.role === 'admin'}
+            onUnauthorized={handleUnauthorized}
+            onNavigate={(next, status) => {
+              if (next === 'adminloans') setAdminLoanStatus(status);
+              setPage(next);
+              history.replaceState(null, '', `${next === 'adminloans' ? '/admin/loans' : '/my-loans'}?status=${status}&page=1`);
+            }}
+          />
         </article>
         {user.role === 'admin' && <UserList active={page === 'users'} onUnauthorized={handleUnauthorized} />}
         <DeviceManager
@@ -153,6 +215,23 @@ export function App() {
           isAdmin={user.role === 'admin'}
           onUnauthorized={handleUnauthorized}
         />
+        {user.role === 'employee' && (
+          <LoanManager
+            active={page === 'myloans'}
+            isAdmin={false}
+            resetCriteriaKey={loanResetKey}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+        {user.role === 'admin' && (
+          <LoanManager
+            active={page === 'adminloans'}
+            isAdmin
+            requestedStatus={adminLoanStatus}
+            resetCriteriaKey={loanResetKey}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
       </section>
     </main>
   );

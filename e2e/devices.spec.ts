@@ -47,7 +47,7 @@ test('管理员新增、编辑、停用和重新启用设备，员工无法看�
   await page.getByLabel('搜索设备').fill('E2E-OFFICE-1');
   await page.getByLabel('按状态筛选').selectOption('disabled');
   await page.getByRole('button', { name: '启用' }).click();
-  await page.getByLabel('按状态筛选').selectOption('enabled');
+  await page.getByLabel('按状态筛选').selectOption('available');
   await expect(page.locator('.device-mobile-item').filter({ hasText: 'E2E-OFFICE-1' })).toContainText('可借用');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator('.device-table-wrap')).toBeVisible();
@@ -81,14 +81,14 @@ test('超长设备字段在常见视口下换行且设备操作保持可见，�
 
   for (const width of [601, 1024, 1440, 375]) {
     await page.setViewportSize({ width, height: 900 });
-    if (width <= 600) await expect(mobileCard).toBeVisible();
+    if (width <= 800) await expect(mobileCard).toBeVisible();
     else await expect(page.getByRole('row').filter({ hasText: longCode })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    const listContainer = width <= 600 ? page.locator('.device-mobile-list') : page.locator('.device-table-wrap');
+    const listContainer = width <= 800 ? page.locator('.device-mobile-list') : page.locator('.device-table-wrap');
     expect(await listContainer.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(
       await listContainer.evaluate(element => element.clientWidth)
     );
-    const operationButton = width <= 600
+    const operationButton = width <= 800
       ? mobileCard.getByRole('button', { name: '编辑' })
       : page.getByRole('row').filter({ hasText: longCode }).getByRole('button', { name: '编辑' });
     await expect(operationButton).toBeVisible();
@@ -110,11 +110,116 @@ test('超长设备字段在常见视口下换行且设备操作保持可见，�
   }
 
   await page.getByRole('button', { name: '新增设备' }).click();
-  const saveButton = page.locator('.modal-actions button[type="submit"]');
+  const saveButton = page.locator('form[aria-label="新增设备"] .modal-actions button[type="submit"]');
   await expect(saveButton).toHaveCSS('color', 'rgb(255, 255, 255)');
   await saveButton.hover();
   await expect(saveButton).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(saveButton).toHaveCSS('background-color', 'rgb(23, 95, 80)');
+});
+
+test('管理员在 601px 使用卡片查看状态和不换行的编辑停用按钮', async ({ page }) => {
+  await page.setViewportSize({ width: 601, height: 900 });
+  await page.goto('/login');
+  await page.getByLabel('账号').fill('test_admin');
+  await page.getByLabel('密码').fill('E2eAdmin123!');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '你好，界面管理员甲' })).toBeVisible();
+  const created = await page.evaluate(async () => {
+    const response = await fetch('/api/admin/devices', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'DEVICE-ADMIN-601', name: '行政部备用会议电脑', category: '电脑' })
+    });
+    return response.status;
+  });
+  expect(created).toBe(201);
+  await page.getByRole('button', { name: '设备列表' }).click();
+  await expect(page.locator('.device-table-wrap')).toBeHidden();
+  expect(await page.locator('.device-mobile-list').evaluate(element => getComputedStyle(element).rowGap))
+    .toBe('12px');
+  const card = page.locator('.device-mobile-item').filter({ hasText: 'DEVICE-ADMIN-601' });
+  await expect(card).toContainText('可借用');
+  const status = card.locator('dl div').filter({ hasText: '状态' }).locator('dd');
+  expect(await status.evaluate(element => getComputedStyle(element).whiteSpace)).toBe('nowrap');
+  for (const name of ['编辑', '停用']) {
+    const button = card.getByRole('button', { name });
+    await expect(button).toBeVisible();
+    expect(await button.evaluate(element => getComputedStyle(element).whiteSpace)).toBe('nowrap');
+  }
+  const table = page.locator('.device-table-wrap');
+  const row = table.getByRole('row').filter({ hasText: 'DEVICE-ADMIN-601' });
+  const disableButton = row.getByRole('button', { name: '停用' });
+  for (const width of [801, 860, 920, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(table).toBeVisible();
+    await expect(disableButton).toBeVisible();
+    expect(await table.evaluate(element => element.scrollWidth))
+      .toBeLessThanOrEqual(await table.evaluate(element => element.clientWidth));
+    const buttonBox = await disableButton.boundingBox();
+    const tableBox = await table.boundingBox();
+    expect(buttonBox).not.toBeNull();
+    expect(tableBox).not.toBeNull();
+    expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(tableBox!.x + tableBox!.width);
+  }
+});
+
+test('停用和启用失败时保留设备列表并在操作后清除提示', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto('/login');
+  await page.getByLabel('账号').fill('test_admin');
+  await page.getByLabel('密码').fill('E2eAdmin123!');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '你好，界面管理员甲' })).toBeVisible();
+  const created = await page.evaluate(async () => {
+    const response = await fetch('/api/admin/devices', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'DEVICE-ACTION-ERROR', name: '行政部备用办公电脑', category: '电脑' })
+    });
+    return response.status;
+  });
+  expect(created).toBe(201);
+  const deviceId = await page.evaluate(async () => {
+    const response = await fetch('/api/devices?q=DEVICE-ACTION-ERROR');
+    const result = await response.json();
+    const device = result.devices.find((item: { code: string }) => item.code === 'DEVICE-ACTION-ERROR');
+    return device.id as number;
+  });
+  await page.getByRole('button', { name: '设备列表' }).click();
+  const row = page.locator('.device-table-wrap tr').filter({ hasText: 'DEVICE-ACTION-ERROR' });
+  await page.route('**/api/admin/devices/*/disable', route =>
+    route.fulfill({ status: 409, json: { message: '设备存在未结束的借用记录，不能停用' } })
+  );
+  page.once('dialog', dialog => void dialog.accept());
+  const disableResponse = page.waitForResponse(response => response.url().includes('/disable'));
+  await row.getByRole('button', { name: '停用' }).click();
+  expect((await disableResponse).status()).toBe(409);
+  await expect(page.getByRole('alert')).toContainText('不能停用');
+  await expect(row).toBeVisible();
+  await page.getByLabel('按状态筛选').selectOption('available');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(row).toBeVisible();
+
+  await page.unroute('**/api/admin/devices/*/disable');
+  const actualDisable = await page.evaluate(async deviceId => {
+    const response = await fetch(`/api/admin/devices/${deviceId}/disable`, {
+      method: 'POST', credentials: 'same-origin'
+    });
+    return response.status;
+  }, deviceId);
+  expect(actualDisable).toBe(200);
+  await page.getByLabel('按状态筛选').selectOption('disabled');
+  const disabledRow = page.locator('.device-table-wrap tr').filter({ hasText: 'DEVICE-ACTION-ERROR' });
+  await page.route('**/api/admin/devices/*/enable', route =>
+    route.fulfill({ status: 503, json: { message: '设备服务暂不可用' } })
+  );
+  const enableResponse = page.waitForResponse(response => response.url().includes('/enable'));
+  await disabledRow.getByRole('button', { name: '启用' }).click();
+  expect((await enableResponse).status()).toBe(503);
+  await expect(page.getByRole('alert')).toContainText('设备服务暂不可用');
+  await expect(disabledRow).toBeVisible();
 });
 
 test('键盘可以完成编辑设备并保存', async ({ page }) => {
@@ -182,7 +287,8 @@ test('账号切换时设备列表立即清空，员工首次进入只显示加�
   await expect(page.getByRole('cell', { name: 'SWITCH-DISABLED' })).toHaveCount(0);
   await expect(page.getByLabel('搜索设备')).toHaveValue('');
   await expect(page.getByLabel('按分类筛选')).toHaveValue('');
-  await expect(page.getByLabel('按状态筛选')).toHaveCount(0);
+  await expect(page.getByLabel('按状态筛选')).toBeVisible();
+  await expect(page.getByLabel('按状态筛选').getByRole('option', { name: '已停用' })).toHaveCount(0);
   finishRequest();
   await expect(page.getByText('设备列表为空')).toBeVisible();
 });
@@ -371,8 +477,8 @@ test('筛选条件写入网址，点击当前列表和刷新后保留，条件�
   }
   await page.getByRole('button', { name: '设备列表' }).click();
   await page.getByLabel('按分类筛选').selectOption('电脑');
-  await page.getByLabel('搜索设备').fill('会议');
-  await page.getByLabel('按状态筛选').selectOption('enabled');
+  await page.getByLabel('搜索设备').fill('会议办公电脑');
+  await page.getByLabel('按状态筛选').selectOption('available');
   const secondPageResponse = page.waitForResponse(response =>
     response.url().includes('/api/devices?') && new URL(response.url()).searchParams.get('page') === '2'
   );
@@ -385,13 +491,13 @@ test('筛选条件写入网址，点击当前列表和刷新后保留，条件�
   await expect(page.locator('.pagination')).toContainText('第 2 / 2 页');
   await page.getByRole('button', { name: '设备列表' }).click();
   await expect(page).toHaveURL(/category=%E7%94%B5%E8%84%91/);
-  await expect(page).toHaveURL(/q=%E4%BC%9A%E8%AE%AE/);
+  await expect(page).toHaveURL(/q=%E4%BC%9A%E8%AE%AE%E5%8A%9E%E5%85%AC%E7%94%B5%E8%84%91/);
   await expect(page).toHaveURL(/page=2/);
   page.once('dialog', dialog => void dialog.accept());
   await page.getByRole('button', { name: '停用' }).click();
   await expect(page).toHaveURL(/page=1/);
   await page.reload();
-  await expect(page.getByLabel('搜索设备')).toHaveValue('会议');
+  await expect(page.getByLabel('搜索设备')).toHaveValue('会议办公电脑');
   await expect(page.getByLabel('按分类筛选')).toHaveValue('电脑');
   await page.getByLabel('搜索设备').fill('没有该办公设备');
   await page.getByLabel('按分类筛选').selectOption('相机');
@@ -475,9 +581,10 @@ test('新增表单使用键盘并获得焦点，Esc 关闭后重复编号保留�
   await page.getByRole('button', { name: '新增设备' }).click();
   await expect(page.getByLabel('设备编号')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  expect(await page.locator('dialog').evaluate(dialog => dialog.contains(document.activeElement))).toBe(true);
+  const deviceDialog = page.getByRole('dialog', { name: '新增设备' });
+  expect(await deviceDialog.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Tab');
-  expect(await page.locator('dialog').evaluate(dialog => dialog.contains(document.activeElement))).toBe(true);
+  expect(await deviceDialog.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('form', { name: '新增设备' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '新增设备' })).toBeFocused();
@@ -498,5 +605,112 @@ test('新增表单使用键盘并获得焦点，Esc 关闭后重复编号保留�
   await expect(page.getByLabel('设备名称')).toHaveValue('会议室音箱');
   await page.getByLabel('设备编号').fill('FORM-NEW-OFFICE');
   await page.getByRole('button', { name: '保存' }).click();
-  await expect(page.getByText('<script>提示</script>', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '新增设备' })).toBeHidden();
+  const createdRow = page.locator('.device-table-wrap').getByRole('row').filter({ hasText: 'FORM-NEW-OFFICE' });
+  await expect(createdRow).toContainText('<script>提示</script>');
+});
+
+test('管理员在借用管理带筛选刷新后打开设备列表使用默认条件', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('账号').fill('test_admin');
+  await page.getByLabel('密码').fill('E2eAdmin123!');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '你好，界面管理员甲' })).toBeVisible();
+  await page.goto('/admin/loans?status=pending&q=%E4%BC%9A%E8%AE%AE&page=2');
+  await expect(page.getByRole('heading', { name: '借用管理' })).toBeVisible();
+  const deviceRequests: URL[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/api/devices')) deviceRequests.push(new URL(request.url()));
+  });
+  const devicesResponse = page.waitForResponse(response => response.url().includes('/api/devices?'));
+  await page.getByRole('button', { name: '设备列表' }).click();
+  await devicesResponse;
+  await expect(page.getByRole('heading', { name: '设备列表' })).toBeVisible();
+  await expect(page.getByLabel('搜索设备')).toHaveValue('');
+  await expect(page.getByLabel('按分类筛选')).toHaveValue('');
+  await expect(page.getByLabel('按状态筛选')).toHaveValue('');
+  await expect(page).toHaveURL(/\/devices\?page=1$/);
+  expect(deviceRequests.length).toBeGreaterThan(0);
+  for (const url of deviceRequests) {
+    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('q')).toBeNull();
+    expect(url.searchParams.get('category')).toBeNull();
+    expect(url.searchParams.get('status')).toBeNull();
+  }
+});
+
+test('员工在我的借用带筛选刷新后打开设备列表使用默认条件', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('账号').fill('test_employee');
+  await page.getByLabel('密码').fill('E2eEmployee123!');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '你好，界面员工甲' })).toBeVisible();
+  await page.goto('/my-loans?status=pending&page=2');
+  await expect(page.getByRole('heading', { name: '我的借用' })).toBeVisible();
+  const deviceRequests: URL[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/api/devices')) deviceRequests.push(new URL(request.url()));
+  });
+  const devicesResponse = page.waitForResponse(response => response.url().includes('/api/devices?'));
+  await page.getByRole('button', { name: '设备列表' }).click();
+  await devicesResponse;
+  await expect(page.getByRole('heading', { name: '设备列表' })).toBeVisible();
+  await expect(page.getByLabel('搜索设备')).toHaveValue('');
+  await expect(page.getByLabel('按分类筛选')).toHaveValue('');
+  await expect(page.getByLabel('按状态筛选')).toHaveValue('');
+  await expect(page).toHaveURL(/\/devices\?page=1$/);
+  expect(deviceRequests.length).toBeGreaterThan(0);
+  for (const url of deviceRequests) {
+    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('q')).toBeNull();
+    expect(url.searchParams.get('category')).toBeNull();
+    expect(url.searchParams.get('status')).toBeNull();
+  }
+});
+
+test('停用被拒绝后打开新增或编辑设备表单会清除提示', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto('/login');
+  await page.getByLabel('账号').fill('test_admin');
+  await page.getByLabel('密码').fill('E2eAdmin123!');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '你好，界面管理员甲' })).toBeVisible();
+  const created = await page.evaluate(async () => {
+    const response = await fetch('/api/admin/devices', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'DEVICE-CLEAR-ACTION-ERROR', name: '行政部备用投影仪', category: '投影仪' })
+    });
+    return response.status;
+  });
+  expect(created).toBe(201);
+  await page.getByRole('button', { name: '设备列表' }).click();
+  const row = page.locator('.device-table-wrap tr').filter({ hasText: 'DEVICE-CLEAR-ACTION-ERROR' });
+  await page.route('**/api/admin/devices/*/disable', route =>
+    route.fulfill({ status: 409, json: { message: '设备存在未结束的借用记录，不能停用' } })
+  );
+  page.once('dialog', dialog => void dialog.accept());
+  await row.getByRole('button', { name: '停用' }).click();
+  await expect(page.getByRole('alert')).toContainText('不能停用');
+
+  await row.getByRole('button', { name: '编辑' }).click();
+  await expect(page.getByRole('dialog', { name: '编辑设备' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByLabel('设备名称').fill('行政部备用投影仪（已更新）');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByRole('dialog', { name: '编辑设备' })).toBeHidden();
+  await expect(row).toContainText('行政部备用投影仪（已更新）');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  page.once('dialog', dialog => void dialog.accept());
+  await row.getByRole('button', { name: '停用' }).click();
+  await expect(page.getByRole('alert')).toContainText('不能停用');
+  await page.getByRole('button', { name: '新增设备' }).click();
+  await expect(page.getByRole('dialog', { name: '新增设备' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByRole('dialog', { name: '新增设备' })).toBeHidden();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.unroute('**/api/admin/devices/*/disable');
 });

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DEVICE_CATEGORIES } from '../device-validation.js';
 import { ApiError, request } from './api.js';
+import { LoanRequestForm } from './LoanRequestForm.js';
 
 const pageSize = 12;
 
@@ -12,6 +13,7 @@ type Device = {
   location: string;
   note: string;
   disabled: number;
+  loanStatus: 'available' | 'pending' | 'borrowed' | 'disabled';
 };
 
 type DeviceFormValues = {
@@ -25,8 +27,15 @@ type DeviceFormValues = {
 type DeviceResult = { devices: Device[]; total: number; page: number; pageSize: number };
 type SearchCriteria = { q: string; category: string; status: string; page: number };
 const emptyForm: DeviceFormValues = { code: '', name: '', category: '相机', location: '', note: '' };
+const deviceStatusLabels: Record<Device['loanStatus'], string> = {
+  available: '可借用',
+  pending: '待审批',
+  borrowed: '借出中',
+  disabled: '已停用'
+};
 
 function readInitialCriteria(): SearchCriteria {
+  if (location.pathname !== '/devices') return { q: '', category: '', status: '', page: 1 };
   const params = new URLSearchParams(location.search);
   const pageText = params.get('page');
   const page = pageText && /^[1-9]\d*$/.test(pageText) ? Number(pageText) : 1;
@@ -35,7 +44,7 @@ function readInitialCriteria(): SearchCriteria {
     category: DEVICE_CATEGORIES.includes(params.get('category') as typeof DEVICE_CATEGORIES[number])
       ? params.get('category') || ''
       : '',
-    status: ['enabled', 'disabled'].includes(params.get('status') || '') ? params.get('status') || '' : '',
+    status: ['available', 'pending', 'borrowed', 'disabled'].includes(params.get('status') || '') ? params.get('status') || '' : '',
     page: Number.isSafeInteger(page) ? page : 1
   };
 }
@@ -61,16 +70,19 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
   const initial = readInitialCriteria();
   const [q, setQuery] = useState(initial.q);
   const [category, setCategory] = useState(initial.category);
-  const [status, setStatus] = useState(isAdmin ? initial.status : '');
+  const [status, setStatus] = useState(isAdmin || initial.status !== 'disabled' ? initial.status : '');
   const [page, setPage] = useState(initial.page);
   const [devices, setDevices] = useState<Device[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [form, setForm] = useState<DeviceFormValues | null>(null);
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loanDevice, setLoanDevice] = useState<Device | null>(null);
+  const [loanEpoch, setLoanEpoch] = useState(0);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const requestId = useRef(0);
   const operationEpoch = useRef(0);
@@ -85,7 +97,9 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
       setSaving(false);
       setForm(null);
       setEditingDevice(null);
+      setLoanDevice(null);
       setFormError('');
+      setActionError('');
     }
     return () => {
       operationEpoch.current++;
@@ -130,6 +144,7 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
 
   useEffect(() => {
     if (!active) return;
+    setActionError('');
     const criteria = criteriaRef.current;
     const queryTimer = window.setTimeout(() => void loadDevices(criteria), criteria.q ? 180 : 0);
     return () => {
@@ -151,12 +166,14 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
     setEditingDevice(null);
     setForm({ ...emptyForm });
     setFormError('');
+    setActionError('');
   }
 
   function openEditForm(device: Device) {
     setEditingDevice(device);
     setForm({ code: device.code, name: device.name, category: device.category, location: device.location, note: device.note });
     setFormError('');
+    setActionError('');
   }
 
   function dismissForm() {
@@ -164,6 +181,11 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
     setForm(null);
     setEditingDevice(null);
     setFormError('');
+  }
+
+  function openLoanForm(device: Device) {
+    setLoanEpoch(operationEpoch.current);
+    setLoanDevice(device);
   }
 
   async function saveDevice(event: React.FormEvent) {
@@ -192,6 +214,7 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
   async function changeStatus(device: Device, action: 'disable' | 'enable') {
     if (!activeRef.current) return;
     const epoch = operationEpoch.current;
+    setActionError('');
     try {
       await request(`/api/admin/devices/${device.id}/${action}`, { method: 'POST' });
       if (!isCurrentOperation(epoch)) return;
@@ -200,7 +223,7 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
       if (!isCurrentOperation(epoch)) return;
       const apiError = failure as ApiError;
       if (apiError.status === 401) onUnauthorized();
-      else setError(apiError.message);
+      else setActionError(apiError.message);
     }
   }
 
@@ -223,14 +246,17 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
             {DEVICE_CATEGORIES.map(item => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>
-        {isAdmin && <label>状态
+        <label>状态
           <select aria-label="按状态筛选" value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
             <option value="">全部状态</option>
-            <option value="enabled">可借用</option>
-            <option value="disabled">已停用</option>
+            <option value="available">可借用</option>
+            <option value="pending">待审批</option>
+            <option value="borrowed">借出中</option>
+            {isAdmin && <option value="disabled">已停用</option>}
           </select>
-        </label>}
+        </label>
       </div>
+      {actionError && <div className="error-panel" role="alert">{actionError}</div>}
       {loading || needsPageCorrection ? <p role="status">正在加载设备…</p> : error ? (
         <div className="error-panel" role="alert"><span>{error}</span><button onClick={() => void loadDevices(criteriaRef.current)}>重试</button></div>
       ) : devices.length === 0 ? (
@@ -238,18 +264,25 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
       ) : (
         <div className="table-wrap device-table-wrap">
           <table className={isAdmin ? 'device-table admin' : 'device-table'}>
-            <thead><tr><th>编号</th><th>名称</th><th>分类</th><th>存放位置</th><th>状态</th>{isAdmin && <th>操作</th>}</tr></thead>
+            <thead><tr><th>编号</th><th>名称</th><th>分类</th><th>存放位置</th><th>状态</th><th>{isAdmin ? '操作' : '借用'}</th></tr></thead>
             <tbody>{devices.map(device => <tr key={device.id}>
               <td>{device.code}</td>
               <td>{device.name}<small>{device.note}</small></td>
               <td>{device.category}</td>
               <td>{device.location || '—'}</td>
-              <td>{device.disabled ? '已停用' : '可借用'}</td>
+              <td>{deviceStatusLabels[device.loanStatus]}</td>
               {isAdmin && <td className="actions">
                 <button onClick={() => openEditForm(device)}>编辑</button>
                 {device.disabled
                   ? <button onClick={() => void changeStatus(device, 'enable')}>启用</button>
                   : <button onClick={() => { if (confirmDisable(device.name)) void changeStatus(device, 'disable'); }}>停用</button>}
+              </td>}
+              {!isAdmin && <td className="actions">
+                {device.loanStatus === 'available' && (
+                  <button className="primary small" onClick={() => openLoanForm(device)}>
+                    申请借用
+                  </button>
+                )}
               </td>}
             </tr>)}</tbody>
           </table>
@@ -263,9 +296,16 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
               <div><dt>编号</dt><dd>{device.code}</dd></div>
               <div><dt>分类</dt><dd>{device.category}</dd></div>
               <div><dt>存放位置</dt><dd>{device.location || '—'}</dd></div>
-              <div><dt>状态</dt><dd>{device.disabled ? '已停用' : '可借用'}</dd></div>
+              <div><dt>状态</dt><dd>{deviceStatusLabels[device.loanStatus]}</dd></div>
             </dl>
             {device.note && <p>{device.note}</p>}
+            {!isAdmin && device.loanStatus === 'available' && (
+              <div className="device-mobile-actions">
+                <button className="primary small" onClick={() => openLoanForm(device)}>
+                  申请借用
+                </button>
+              </div>
+            )}
             {isAdmin && <div className="device-mobile-actions">
               <button onClick={() => openEditForm(device)}>编辑</button>
               {device.disabled
@@ -336,6 +376,14 @@ export function DeviceManager({ active, isAdmin, onUnauthorized }: {
           </div>
         </form>}
       </dialog>
+      {loanDevice && <LoanRequestForm
+        key={loanDevice.id}
+        device={loanDevice}
+        isCurrentOperation={() => isCurrentOperation(loanEpoch)}
+        onClose={() => setLoanDevice(null)}
+        onSubmitted={() => loadDevices(criteriaRef.current)}
+        onUnauthorized={onUnauthorized}
+      />}
     </article>
   );
 }

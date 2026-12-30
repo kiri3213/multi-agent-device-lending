@@ -15,6 +15,7 @@ import {
   type PublicUser
 } from './auth.js';
 import { DEVICE_CATEGORIES, validateDeviceInput } from './device-validation.js';
+import { registerLoanRoutes } from './loans.js';
 
 declare module 'fastify' {
   interface FastifyRequest { currentUser?: PublicUser }
@@ -32,7 +33,7 @@ function validateLoginBody(body: unknown): { value?: LoginBody; message?: string
   return { value: { username: input.username, password: input.password } };
 }
 
-export function buildApp(db: DatabaseSync, logger: FastifyServerOptions['logger'] = false) {
+export function buildApp(db: DatabaseSync, logger: FastifyServerOptions['logger'] = false, clock: () => Date = () => new Date()) {
   const app = Fastify({ logger, bodyLimit: 8192 });
   app.register(cookie);
 
@@ -105,12 +106,29 @@ export function buildApp(db: DatabaseSync, logger: FastifyServerOptions['logger'
     if (query.category && !DEVICE_CATEGORIES.includes(query.category as typeof DEVICE_CATEGORIES[number])) {
       return reply.code(400).send({ message: '设备分类不正确' });
     }
-    if (query.status && !['enabled','disabled'].includes(String(query.status))) return reply.code(400).send({ message: '设备状态不正确' });
+    const deviceStatuses = ['available', 'pending', 'borrowed', 'disabled', 'enabled'];
+    if (query.status && !deviceStatuses.includes(String(query.status))) {
+      return reply.code(400).send({ message: '设备状态不正确' });
+    }
     const clauses: string[] = []; const values: (string | number)[] = [];
     if (!admin) clauses.push('disabled = 0');
-    if (query.status && admin) {
-      clauses.push('disabled = ?');
-      values.push(query.status === 'disabled' ? 1 : 0);
+    if (query.status === 'disabled') {
+      if (!admin) return { devices: [], total: 0, page, pageSize: 12 };
+      clauses.push('disabled = 1');
+    } else if (query.status === 'available') {
+      clauses.push(
+        "disabled = 0 AND NOT EXISTS (SELECT 1 FROM loans l WHERE l.device_id=devices.id AND l.status IN ('pending','borrowed'))"
+      );
+    } else if (query.status === 'pending') {
+      clauses.push(
+        "disabled = 0 AND EXISTS (SELECT 1 FROM loans l WHERE l.device_id=devices.id AND l.status='pending')"
+      );
+    } else if (query.status === 'borrowed') {
+      clauses.push(
+        "disabled = 0 AND EXISTS (SELECT 1 FROM loans l WHERE l.device_id=devices.id AND l.status='borrowed')"
+      );
+    } else if (query.status === 'enabled') {
+      clauses.push('disabled = 0');
     }
     if (query.category) {
       clauses.push('category = ?');
@@ -123,7 +141,11 @@ export function buildApp(db: DatabaseSync, logger: FastifyServerOptions['logger'
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const total = (db.prepare(`SELECT count(*) AS count FROM devices ${where}`).get(...values) as { count: number }).count;
     const deviceQuery = `
-      SELECT id, code, name, category, location, note, disabled
+      SELECT id, code, name, category, location, note, disabled,
+        CASE WHEN disabled=1 THEN 'disabled'
+          WHEN EXISTS (SELECT 1 FROM loans l WHERE l.device_id=devices.id AND l.status='pending') THEN 'pending'
+          WHEN EXISTS (SELECT 1 FROM loans l WHERE l.device_id=devices.id AND l.status='borrowed') THEN 'borrowed'
+          ELSE 'available' END AS loanStatus
       FROM devices ${where}
       ORDER BY id DESC
       LIMIT 12 OFFSET ?
@@ -166,10 +188,29 @@ export function buildApp(db: DatabaseSync, logger: FastifyServerOptions['logger'
     if (request.currentUser?.role !== 'admin') return reply.code(403).send({ message: '没有权限访问此内容' });
     const id = Number((request.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) return reply.code(400).send({ message: '设备编号无效' });
-    const result = db.prepare('UPDATE devices SET disabled=? WHERE id=?').run(disabled,id);
-    if (!result.changes) return reply.code(404).send({ message: '设备不存在' });
-    return { ok: true };
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const device = db.prepare('SELECT id FROM devices WHERE id=?').get(id);
+      if (!device) {
+        db.exec('ROLLBACK');
+        return reply.code(404).send({ message: '设备不存在' });
+      }
+      if (disabled === 1 && db.prepare(
+        "SELECT 1 FROM loans WHERE device_id=? AND status IN ('pending','borrowed') LIMIT 1"
+      ).get(id)) {
+        db.exec('ROLLBACK');
+        return reply.code(409).send({ message: '设备有待审批或借出中的借用记录，无法停用' });
+      }
+      db.prepare('UPDATE devices SET disabled=? WHERE id=?').run(disabled, id);
+      db.exec('COMMIT');
+      return { ok: true };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
   });
+
+  registerLoanRoutes(app, db, clock);
 
   app.setNotFoundHandler((request, reply) => {
     let decodedPath = '';
