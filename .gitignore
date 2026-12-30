@@ -1,0 +1,12 @@
+node_modules/
+.npm-cache/
+dist/
+dist-server/
+coverage/
+playwright-report/
+test-results/
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+debug.log
