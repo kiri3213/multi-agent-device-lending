@@ -72,7 +72,10 @@ export function LoanDashboard({
               <span>借出中</span>
             </button>
           )}
-          <button onClick={() => onNavigate(target, 'overdue')}>
+          <button
+            className={counts.overdue > 0 ? 'has-overdue' : undefined}
+            onClick={() => onNavigate(target, 'overdue')}
+          >
             <strong>{counts.overdue}</strong>
             <span>逾期</span>
           </button>

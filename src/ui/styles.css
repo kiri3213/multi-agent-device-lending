@@ -224,6 +224,8 @@ td small { display: block; color: #76838b; margin-top: 4px; }
 .loan-dashboard > button { min-width: 130px; display: grid; gap: 4px; padding: 15px 18px; text-align: left; border: 1px solid #e1eae6; border-radius: 9px; background: #f8fbfa; color: #43524e; }
 .loan-dashboard strong { color: #1e7865; font-size: 21px; }
 .loan-dashboard span { font-size: 12px; }
+.loan-dashboard > .has-overdue { border-color: #e5b9b6; background: #fdf4f3; color: #b33b36; }
+.loan-dashboard > .has-overdue strong { color: #b33b36; }
 .loan-dashboard .error-panel { width: 100%; }
 
 @media (max-width: 800px) {
