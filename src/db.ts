@@ -29,5 +29,15 @@ export function initializeSchema(db: DatabaseSync): void {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('相机','投影仪','电脑','音频','其他')),
+      location TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+      disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS devices_category_status_idx ON devices(category, disabled);
   `);
 }

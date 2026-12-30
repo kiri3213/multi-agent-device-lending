@@ -1,0 +1,114 @@
+[
+  {
+    "code": "CAM-001",
+    "name": "市场部活动相机",
+    "category": "相机",
+    "location": "行政仓库A区",
+    "note": "机身有轻微划痕，不影响正常拍摄。",
+    "disabled": false
+  },
+  {
+    "code": "CAM-002",
+    "name": "前台活动拍照相机",
+    "category": "相机",
+    "location": "前台储物柜",
+    "note": "",
+    "disabled": false
+  },
+  {
+    "code": "CAM-003",
+    "name": "旧款便携数码相机",
+    "category": "相机",
+    "location": "行政仓库B区",
+    "note": "电池仓卡扣略松，使用前请先检查。",
+    "disabled": true
+  },
+  {
+    "code": "PJ-001",
+    "name": "培训室便携投影仪",
+    "category": "投影仪",
+    "location": "IT设备间",
+    "note": "灯泡使用时间较长，画面略偏暗。",
+    "disabled": false
+  },
+  {
+    "code": "PJ-002",
+    "name": "会议室便携投影仪",
+    "category": "投影仪",
+    "location": "行政仓库A区",
+    "note": "",
+    "disabled": false
+  },
+  {
+    "code": "PJ-003",
+    "name": "年会备用投影仪",
+    "category": "投影仪",
+    "location": "行政仓库B区",
+    "note": "镜头积灰较多，需要定期清洁。",
+    "disabled": true
+  },
+  {
+    "code": "PC-001",
+    "name": "办公借用台式电脑",
+    "category": "电脑",
+    "location": "IT设备间",
+    "note": "已安装常用办公软件。",
+    "disabled": false
+  },
+  {
+    "code": "PC-002",
+    "name": "访客登记用笔记本电脑",
+    "category": "电脑",
+    "location": "前台储物柜",
+    "note": "",
+    "disabled": false
+  },
+  {
+    "code": "PC-003",
+    "name": "出差备用笔记本电脑",
+    "category": "电脑",
+    "location": "IT设备间",
+    "note": "电源适配器放在同一设备柜第二层。",
+    "disabled": false
+  },
+  {
+    "code": "AUD-001",
+    "name": "培训室无线话筒套装",
+    "category": "音频",
+    "location": "培训室设备柜",
+    "note": "含两支手持话筒和一个接收器。",
+    "disabled": false
+  },
+  {
+    "code": "AUD-002",
+    "name": "展厅移动音响",
+    "category": "音频",
+    "location": "行政仓库A区",
+    "note": "音量旋钮刻度已有些磨损。",
+    "disabled": false
+  },
+  {
+    "code": "AUD-003",
+    "name": "会议室桌面音箱",
+    "category": "音频",
+    "location": "",
+    "note": "存放位置待确认。",
+    "disabled": false
+  },
+  {
+    "code": "OTH-001",
+    "name": "移动白板与支架",
+    "category": "其他",
+    "location": "培训室设备柜",
+    "note": "",
+    "disabled": false
+  },
+  {
+    "code": "OTH-002",
+    "name": "活动摄影三脚架",
+    "category": "其他",
+    "location": "行政仓库B区",
+    "note": "云台阻尼偏紧，调节时需要轻旋。",
+    "disabled": false
+  }
+]
